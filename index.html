@@ -362,7 +362,7 @@ a { color: var(--brand-text); }
 .toolbar .search .i { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--ink-3); pointer-events: none; }
 .toolbar .search .input { padding-left: 38px; }
 .avgbar { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-bottom: 8px; }
-@media (min-width: 640px) { .avgbar { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 640px) { .avgbar { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); } }
 
 .slist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .shead { display: none; }
@@ -621,7 +621,7 @@ a { color: var(--brand-text); }
   html, body { background: #fff !important; color: #111 !important; }
   body { background-image: none !important; }
   body::before { display: none !important; }
-  .app, .layer, #authRoot, .toasts, .chart-tip { display: none !important; }
+  .app, .layer, #authRoot, .toasts, .chart-tip, .pvwrap { display: none !important; }
   #printRoot { display: block !important; color: #111; font-size: 11pt; }
   .pdoc h1 { font-size: 18pt; margin-bottom: 2pt; }
   .pdoc .psub { font-size: 12pt; color: #333; margin-bottom: 4pt; }
@@ -646,6 +646,28 @@ a { color: var(--brand-text); }
   .pdoc .pchart svg { width: 100%; height: auto; }
   .pdoc .pfoot { margin-top: 12pt; font-size: 8pt; color: #666; border-top: 0.5pt solid #bbb; padding-top: 4pt; }
 }
+
+/* ---------- Yazdırma önizlemesi (ekranda) ---------- */
+.pvwrap { background: #fff; color: #111; border-radius: 10px; padding: 16px; font-size: 13px; overflow-x: auto; border: 1px solid var(--line); }
+.pvwrap .pdoc h1 { font-size: 20px; margin: 0 0 2px; }
+.pvwrap .pdoc .psub { font-size: 14px; color: #333; margin-bottom: 4px; }
+.pvwrap .pdoc .pmeta { font-size: 11px; color: #555; margin-bottom: 12px; border-bottom: 1px solid #999; padding-bottom: 6px; }
+.pvwrap .pdoc h2 { font-size: 15px; margin: 16px 0 6px; }
+.pvwrap .pdoc .pkpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin: 8px 0; }
+.pvwrap .pdoc .pkpi { border: 1px solid #bbb; border-radius: 6px; padding: 6px 8px; }
+.pvwrap .pdoc .pkpi small { display: block; font-size: 10px; color: #555; text-transform: uppercase; letter-spacing: 0.04em; }
+.pvwrap .pdoc .pkpi b { font-size: 18px; }
+.pvwrap .pdoc table { width: 100%; border-collapse: collapse; margin: 6px 0 10px; font-size: 12px; }
+.pvwrap .pdoc th { background: #1f2a44; color: #fff; text-align: left; padding: 5px 7px; font-size: 11px; }
+.pvwrap .pdoc td { padding: 4px 7px; border-bottom: 1px solid #ccc; }
+.pvwrap .pdoc table.grid td, .pvwrap .pdoc table.grid th { border: 1px solid #888; }
+.pvwrap .pdoc .r { text-align: right; }
+.pvwrap .pdoc .c { text-align: center; }
+.pvwrap .pdoc .tplus { color: #067a60; font-weight: 700; }
+.pvwrap .pdoc .tminus { color: #b3321f; font-weight: 700; }
+.pvwrap .pdoc .tmuted { color: #666; }
+.pvwrap .pdoc .pchart svg { width: 100%; height: auto; }
+.dl-link { display: flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; }
 
 /* ---------- Ek ---------- */
 .ccard-main { display: flex; flex-direction: column; color: inherit; text-decoration: none; flex: 1 1 auto; min-width: 0; }
@@ -2655,15 +2677,22 @@ OGR.noSW = true;
   store.classStats = function (classId, opts) {
     const students = store.studentsOf(classId);
     const agg = store.aggregate(Object.assign({}, opts, { studentIds: students.map((s) => s.id) }));
-    let plus = 0, minus = 0;
+    let plus = 0, minus = 0, gN = 0, gSum = 0;
+    const o = opts || {};
+    const gtid = !o.termId || o.termId === 'current' ? store.cfg.currentTermId : o.termId;
     const rows = students.map((s) => {
       const a = agg.get(s.id);
       plus += a.plus;
       minus += a.minus;
-      return { student: s, plus: a.plus, minus: a.minus, net: a.net, last: a.last };
+      let n1 = 0, s1 = 0;
+      store.gradesOf(s.id).forEach((g) => {
+        if ((gtid === 'all' || g.termId === gtid) && (o.from == null || g.ts >= o.from) && (o.to == null || g.ts < o.to)) { n1++; s1 += g.score; }
+      });
+      gN += n1; gSum += s1;
+      return { student: s, plus: a.plus, minus: a.minus, net: a.net, last: a.last, gAvg: n1 ? Math.round((s1 / n1) * 10) / 10 : null, gCount: n1 };
     });
     const n = students.length;
-    return { rows, totals: { plus, minus, net: plus - minus, students: n, avgNet: n ? (plus - minus) / n : 0, avgPlus: n ? plus / n : 0, avgMinus: n ? minus / n : 0 } };
+    return { rows, totals: { plus, minus, net: plus - minus, students: n, avgNet: n ? (plus - minus) / n : 0, avgPlus: n ? plus / n : 0, avgMinus: n ? minus / n : 0, gAvg: gN ? Math.round((gSum / gN) * 10) / 10 : null, gCount: gN } };
   };
 
   /* ---------- Sınıflar ---------- */
@@ -3812,6 +3841,17 @@ OGR.noSW = true;
       });
       classRows.push({ cls, students: cs.totals.students, plus: cs.totals.plus, minus: cs.totals.minus, net: cs.totals.net, avgNet: cs.totals.avgNet });
     }
+    const gTid = termId === 'current' ? S.cfg.currentTermId : termId;
+    const gradeRows = [];
+    rows.forEach((r) => {
+      S.gradesOf(r.student.id).forEach((g) => {
+        if ((gTid === 'all' || g.termId === gTid) && (range.from == null || g.ts >= range.from) && (range.to == null || g.ts < range.to)) gradeRows.push({ g, r });
+      });
+    });
+    gradeRows.sort((a, b) => b.g.ts - a.g.ts);
+    const avgOf = (list) => (list.length ? Math.round((list.reduce((a, x) => a + x.g.score, 0) / list.length) * 10) / 10 : null);
+    classRows.forEach((c) => { const l = gradeRows.filter((x) => x.r.cls === c.cls); c.gAvg = avgOf(l); c.gCount = l.length; });
+    const gAvgAll = avgOf(gradeRows);
     const ranking = rows.slice().sort((a, b) => b.net - a.net || b.plus - a.plus || U.cmp(S.fullName(a.student), S.fullName(b.student)));
     ranking.forEach((r) => {
       r.rank = 1 + ranking.filter((x) => x.net > r.net).length;
@@ -3846,6 +3886,9 @@ OGR.noSW = true;
       totals,
       ranking,
       classRows: classRows.sort((a, b) => b.avgNet - a.avgNet),
+      gradeRows,
+      gAvg: gAvgAll,
+      gCount: gradeRows.length,
       events,
       trend,
       reasons,
@@ -3948,6 +3991,7 @@ OGR.noSW = true;
         { label: 'Net puan', value: sg(t.net), tone: tone(t.net) },
         { label: 'Öğrenci', value: String(t.students) },
         { label: 'Ortalama net', value: sg(t.avgNet), tone: tone(t.avgNet) },
+        { label: 'Davranış notu ort.', value: rep.gAvg == null ? '—' : String(rep.gAvg) },
       ],
     });
     const unitTitle = { hour: 'Saate göre dağılım', day: 'Güne göre dağılım', week: 'Haftaya göre dağılım', month: 'Aya göre dağılım' }[rep.trend.unit];
@@ -3982,8 +4026,8 @@ OGR.noSW = true;
       blocks.push({
         t: 'table',
         sheet: 'Sınıflar',
-        cols: [{ label: 'Sınıf', w: 2 }, { label: 'Öğrenci', align: 'right', w: 1 }, { label: '+', align: 'right', w: 1 }, { label: '−', align: 'right', w: 1 }, { label: 'Net', align: 'right', w: 1 }, { label: 'Öğrenci başına net', align: 'right', w: 1.6 }],
-        rows: rep.classRows.map((c) => [S.classFull(c.cls), c.students, { v: c.plus, tone: 'plus' }, { v: c.minus, tone: 'minus' }, { v: c.net, tone: tone(c.net), signed: true }, { v: Math.round(c.avgNet * 10) / 10, tone: tone(c.avgNet), signed: true, dec: true }]),
+        cols: [{ label: 'Sınıf', w: 2 }, { label: 'Öğrenci', align: 'right', w: 1 }, { label: '+', align: 'right', w: 1 }, { label: '−', align: 'right', w: 1 }, { label: 'Net', align: 'right', w: 1 }, { label: 'Öğrenci başına net', align: 'right', w: 1.6 }, { label: 'Davranış ort.', align: 'right', w: 1.3 }],
+        rows: rep.classRows.map((c) => [S.classFull(c.cls), c.students, { v: c.plus, tone: 'plus' }, { v: c.minus, tone: 'minus' }, { v: c.net, tone: tone(c.net), signed: true }, { v: Math.round(c.avgNet * 10) / 10, tone: tone(c.avgNet), signed: true, dec: true }, c.gAvg == null ? '—' : c.gAvg]),
       });
     }
 
@@ -3993,11 +4037,20 @@ OGR.noSW = true;
     blocks.push({ t: 'heading', text: 'Eksi nedenleri' });
     blocks.push({ t: 'table', sheet: 'Nedenler', title: 'Eksi nedenleri', cols: rcols, rows: rep.reasons.minus.map((r) => [r.label, { v: r.count, tone: 'minus' }]), empty: 'Bu aralıkta eksi verilmedi.' });
 
+    blocks.push({
+      t: 'table',
+      sheet: 'Davranış notları',
+      title: 'Davranış (sözlü) notları' + (rep.gAvg == null ? '' : ` · ortalama ${rep.gAvg} · ${rep.gCount} not`),
+      cols: [{ label: 'Tarih', w: 1.5 }, { label: 'Sınıf', w: 0.9 }, { label: 'No', w: 0.8 }, { label: 'Öğrenci', w: 2.4 }, { label: 'Puan', align: 'right', w: 0.8 }, { label: 'Sebep', w: 3 }],
+      rows: rep.gradeRows.map((x) => [new Date(x.g.ts), S.className(x.r.cls), x.r.student.no || '', S.fullName(x.r.student), x.g.score, x.g.reason || '—']),
+      empty: 'Bu aralıkta davranış notu yok.',
+    });
     const hcols = [{ label: 'Tarih / saat', w: 1.6 }, { label: 'Sınıf', w: 0.9 }, { label: 'No', w: 0.8 }, { label: 'Öğrenci', w: 2.4 }, { label: 'Tür', w: 1 }, { label: 'Neden', w: 2.6 }];
     blocks.push({
       t: 'table',
       sheet: 'İşlemler',
-      only: ['xlsx', 'csv'],
+      title: 'Artı / eksi işlemleri (tümü)',
+      empty: 'Bu aralıkta işlem yok.',
       cols: hcols,
       rows: rep.events.map((e) => {
         const s = S.students.get(e.studentId);
@@ -4095,8 +4148,7 @@ OGR.noSW = true;
     const evs = S.queryEvents({ studentId: s.id, termId: sum.termId, voided: 'no' });
     const hrows = (list) => list.map((e) => [new Date(e.ts), { v: typeLabel(e.type), tone: e.type }, reasonLabel(e)]);
     const hcols = [{ label: 'Tarih / saat', w: 1.6 }, { label: 'Tür', w: 1 }, { label: 'Neden', w: 3 }];
-    blocks.push({ t: 'table', sheet: 'İşlemler', title: 'Son işlemler', cols: hcols, rows: hrows(evs.slice(0, 40)), only: ['pdf', 'print'], empty: 'İşlem yok.' });
-    blocks.push({ t: 'table', sheet: 'İşlemler', cols: hcols, rows: hrows(evs), only: ['xlsx', 'csv'] });
+    blocks.push({ t: 'table', sheet: 'İşlemler', title: 'Artı / eksi işlemleri (tümü)', cols: hcols, rows: hrows(evs), empty: 'İşlem yok.' });
     return {
       title: 'E+ · Öğrenci Raporu',
       subtitle: `${S.fullName(s)}${s.no ? ' · No ' + s.no : ''} · ${sum.cls ? S.classFull(sum.cls) : ''}`,
@@ -4128,13 +4180,14 @@ OGR.noSW = true;
           { label: 'Toplam artı', value: String(cs.totals.plus), tone: 'plus' },
           { label: 'Toplam eksi', value: String(cs.totals.minus), tone: 'minus' },
           { label: 'Sınıf ortalaması', value: sg(cs.totals.avgNet), tone: tone(cs.totals.avgNet) },
+          { label: 'Davranış notu ort.', value: cs.totals.gAvg == null ? '—' : String(cs.totals.gAvg) },
         ],
       });
       blocks.push({
         t: 'table',
         sheet: 'Liste',
-        cols: [{ label: 'No', w: 1 }, { label: 'Öğrenci', w: 4 }, { label: '+', align: 'right', w: 1 }, { label: '−', align: 'right', w: 1 }, { label: 'Toplam', align: 'right', w: 1.2 }],
-        rows: cs.rows.map((r) => [r.student.no || '', S.fullName(r.student), { v: r.plus, tone: 'plus' }, { v: r.minus, tone: 'minus' }, { v: r.net, tone: tone(r.net), signed: true, bold: true }]),
+        cols: [{ label: 'No', w: 1 }, { label: 'Öğrenci', w: 4 }, { label: '+', align: 'right', w: 1 }, { label: '−', align: 'right', w: 1 }, { label: 'Toplam', align: 'right', w: 1.2 }, { label: 'Dav. notu ort.', align: 'right', w: 1.4 }],
+        rows: cs.rows.map((r) => [r.student.no || '', S.fullName(r.student), { v: r.plus, tone: 'plus' }, { v: r.minus, tone: 'minus' }, { v: r.net, tone: tone(r.net), signed: true, bold: true }, r.gAvg == null ? '—' : r.gAvg]),
         empty: 'Bu sınıfta öğrenci yok.',
       });
     }
@@ -4873,17 +4926,61 @@ OGR.noSW = true;
   E.saver = null;
   E.save = async function (data, filename, mime) {
     const bytes = data instanceof Uint8Array ? data : typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data);
-    if (E.saver) return E.saver(bytes, filename, mime);
-    const blob = new Blob([bytes], { type: mime || 'application/octet-stream' });
+    E.lastFile = { bytes, filename, mime: mime || 'application/octet-stream' };
+    if (E.saver) {
+      try { return await E.saver(bytes, filename, mime); }
+      catch (e) { return E.browserSave(bytes, filename, mime); }
+    }
+    return E.browserSave(bytes, filename, mime);
+  };
+  E.lastFile = null;
+  // Tarayıcının kendi indirmesi; başlamazsa kullanıcı yedek pencereden indirebilir.
+  E.browserSave = function (bytes, filename, mime) {
+    E.lastFile = { bytes, filename, mime: mime || 'application/octet-stream' };
+    try {
+      const blob = new Blob([bytes], { type: mime || 'application/octet-stream' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.rel = 'noopener';
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      if (OGR.ui) OGR.ui.toast('Dosya indiriliyor: ' + filename, { action: { label: 'İnmedi mi?', fn: () => E.fallbackDialog() }, ms: 9000 });
+    } catch (e) {
+      E.fallbackDialog();
+    }
+  };
+  // Yedek indirme penceresi: bağlantı, yeni sekmede aç, paylaş, panoya kopyala
+  E.fallbackDialog = function (file) {
+    const f = file || E.lastFile;
+    const ui = OGR.ui;
+    if (!f || !ui) return;
+    const blob = new Blob([f.bytes], { type: f.mime });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.rel = 'noopener';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    const isText = /^text\/|json/.test(f.mime);
+    const canShare = !!(navigator.canShare && typeof File !== 'undefined' && navigator.canShare({ files: [new File([blob], f.filename, { type: f.mime })] }));
+    const esc = U.esc;
+    ui.modal({
+      title: 'Dosyayı indir',
+      sheet: false,
+      body: ui.raw(`<p class="muted">Otomatik indirme bu ortamda engellenmiş olabilir. Aşağıdaki seçeneklerden birini kullanın.</p>
+        <a class="btn btn-primary btn-lg btn-block dl-link" href="${url}" download="${esc(f.filename)}">İndir: ${esc(f.filename)}</a>
+        <button type="button" class="btn btn-block" data-newtab>Yeni sekmede aç</button>
+        ${canShare ? '<button type="button" class="btn btn-block" data-share>Paylaş / Dosyalara kaydet</button>' : ''}
+        ${isText ? '<button type="button" class="btn btn-block" data-copy>İçeriği panoya kopyala</button>' : ''}`),
+      onMount(mm) {
+        mm.$('[data-newtab]').onclick = () => { const w = window.open(url, '_blank'); if (!w) ui.toast('Yeni sekme engellendi.', { kind: 'error' }); };
+        const sh = mm.$('[data-share]');
+        if (sh) sh.onclick = async () => { try { await navigator.share({ files: [new File([blob], f.filename, { type: f.mime })], title: f.filename }); } catch (e) { /* iptal */ } };
+        const cp = mm.$('[data-copy]');
+        if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText(new TextDecoder().decode(f.bytes)); ui.toast('Panoya kopyalandı'); } catch (e) { ui.toast('Kopyalanamadı', { kind: 'error' }); } };
+      },
+      onClose() { setTimeout(() => URL.revokeObjectURL(url), 1000); },
+    });
   };
   const MIME = {
     xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -5110,21 +5207,35 @@ OGR.noSW = true;
     return out + '</div>';
   };
   E.print = function (doc) {
+    const ui = OGR.ui;
     const root = document.getElementById('printRoot');
-    root.innerHTML = E.printHtml(doc);
+    const html = E.printHtml(doc);
     let st = document.getElementById('pageOrient');
     if (!st) { st = document.createElement('style'); st.id = 'pageOrient'; document.head.appendChild(st); }
     st.textContent = `@page{size:A4 ${doc.landscape ? 'landscape' : 'portrait'};margin:12mm}`;
-    const done = () => { root.innerHTML = ''; window.removeEventListener('afterprint', done); };
-    window.addEventListener('afterprint', done);
-    setTimeout(() => window.print(), 60);
+    root.innerHTML = html;
+    const clear = () => { root.innerHTML = ''; };
+    // Önce tüm çıktıyı ekranda gösteren önizleme; oradan yazdırılır ya da PDF indirilir.
+    ui.modal({
+      title: 'Yazdırma önizlemesi',
+      size: 'lg',
+      sheet: false,
+      body: ui.raw('<div class="pvwrap">' + html + '</div>'),
+      footer: ui.raw('<button type="button" class="btn" data-pdf>PDF indir</button><button type="button" class="btn btn-primary" data-print>Yazdır</button>'),
+      onMount(mm) {
+        mm.$('[data-print]').onclick = () => {
+          root.innerHTML = html;
+          try { window.print(); } catch (e) { ui.toast('Yazdırma bu ortamda açılamadı. PDF indirip yazdırın.', { kind: 'error', ms: 6000 }); }
+        };
+        mm.$('[data-pdf]').onclick = async () => {
+          try { await E.pdf(doc); } catch (e) { ui.toast('PDF hazırlanamadı: ' + ((e && e.message) || e), { kind: 'error', ms: 6000 }); }
+        };
+      },
+      onClose: clear,
+    });
   };
-  // Yazdırma bu ortamda desteklenmiyorsa (gömülü önizleme) PDF'e yönlendirilir
   E.canPrint = true;
-  E.printOrPdf = function (doc) {
-    if (E.canPrint) return E.print(doc);
-    return E.pdf(doc);
-  };
+  E.printOrPdf = function (doc) { return E.print(doc); };
 
   OGR.export = E;
 })();
@@ -5879,7 +5990,7 @@ OGR.noSW = true;
       else if (kind === 'xlsx') await E.xlsx(doc);
       else if (kind === 'csv') await E.csv(doc);
       else if (kind === 'print') await E.printOrPdf(doc);
-      if (kind !== 'print') ui.toast(kind === 'pdf' ? 'PDF hazırlandı' : kind === 'xlsx' ? 'Excel dosyası hazırlandı' : 'CSV hazırlandı');
+      if (kind !== 'print') ui.toast(kind === 'pdf' ? 'PDF hazırlandı' : kind === 'xlsx' ? 'Excel dosyası hazırlandı' : 'CSV hazırlandı', { action: { label: 'İnmedi mi?', fn: () => E.fallbackDialog() }, ms: 9000 });
     } catch (e) {
       if (OGR.debug) console.error(e);
       ui.toast('Dışa aktarma başarısız: ' + ((e && e.message) || e), { kind: 'error', ms: 6000 });
@@ -5891,7 +6002,7 @@ OGR.noSW = true;
       { label: 'PDF olarak indir', icon: 'file', act: () => V.runExport('pdf', getDoc()) },
       { label: 'Excel (.xlsx) olarak indir', icon: 'table', act: () => V.runExport('xlsx', getDoc()) },
       { label: 'CSV olarak indir', icon: 'download', act: () => V.runExport('csv', getDoc()) },
-      { label: OGR.export.canPrint ? 'Yazdır' : 'Yazdırmak için PDF indir', icon: 'print', act: () => V.runExport('print', getDoc()) },
+      { label: 'Yazdır / önizle', icon: 'print', act: () => V.runExport('print', getDoc()) },
     ];
     if (opts && opts.extra) items.push({ sep: true }, ...opts.extra);
     ui.menu(anchor, items);
@@ -6395,7 +6506,8 @@ OGR.noSW = true;
       return h`<div class="kpi"><div class="kpi-l">Sınıf ortalaması (net)</div><div class="kpi-v ${ui.tone(t.avgNet)}">${ui.signed(t.avgNet)}</div><div class="kpi-s">öğrenci başına</div></div>
         <div class="kpi plus"><div class="kpi-l">Toplam artı</div><div class="kpi-v">${t.plus}</div><div class="kpi-s">ort. ${U.fmtNum(t.avgPlus)}</div></div>
         <div class="kpi minus"><div class="kpi-l">Toplam eksi</div><div class="kpi-v">${t.minus}</div><div class="kpi-s">ort. ${U.fmtNum(t.avgMinus)}</div></div>
-        <div class="kpi"><div class="kpi-l">Sınıf toplamı</div><div class="kpi-v ${ui.tone(t.net)}">${ui.signed(t.net, 0)}</div><div class="kpi-s">${t.students} öğrenci</div></div>`;
+        <div class="kpi"><div class="kpi-l">Sınıf toplamı</div><div class="kpi-v ${ui.tone(t.net)}">${ui.signed(t.net, 0)}</div><div class="kpi-s">${t.students} öğrenci</div></div>
+        <div class="kpi"><div class="kpi-l">Davranış notu ort.</div><div class="kpi-v ${t.gAvg == null ? '' : V.gradeTone(t.gAvg)}">${t.gAvg == null ? '—' : t.gAvg}</div><div class="kpi-s">${t.gCount || 0} not</div></div>`;
     },
     rowsHtml(rows, score, cls, q) {
       const nq = U.norm(q);
@@ -6871,6 +6983,7 @@ OGR.noSW = true;
           <div class="kpi"><div class="kpi-l">Net puan</div><div class="kpi-v ${ui.tone(t.net)}">${ui.signed(t.net, 0)}</div></div>
           <div class="kpi"><div class="kpi-l">Ortalama net</div><div class="kpi-v ${ui.tone(t.avgNet)}">${ui.signed(t.avgNet)}</div><div class="kpi-s">öğrenci başına</div></div>
           <div class="kpi"><div class="kpi-l">Puan alan öğrenci</div><div class="kpi-v">${t.active}<small class="faint" style="font-size:15px"> / ${t.students}</small></div></div>
+          <div class="kpi"><div class="kpi-l">Davranış notu ort.</div><div class="kpi-v ${rep.gAvg == null ? '' : V.gradeTone(rep.gAvg)}">${rep.gAvg == null ? '—' : rep.gAvg}</div><div class="kpi-s">${rep.gCount} not</div></div>
         </div>
         <div class="card" style="margin-bottom:14px">${raw(C.card(trendTitle, { type: 'columns', unit: rep.trend.unit, buckets: rep.trend.buckets }))}</div>
         <div class="card" style="margin-bottom:14px"><div class="card-h"><h2>Başarı sıralaması</h2><span class="pill">${rep.ranking.length} öğrenci</span></div>
@@ -7772,13 +7885,15 @@ OGR.noSW = true;
 
 
 (function(){
-  OGR.export.canPrint = false;
-  OGR.export.saver = async function (bytes, name) {
+  OGR.export.canPrint = true;
+  OGR.export.saver = async function (bytes, name, mime) {
     let d = null;
-    try { d = window.claude && (await window.claude.use('downloads')); } catch (e) { d = null; }
-    if (!d) throw new Error('Bu görünümde dosya indirme kullanılamıyor. Uygulamayı kendi web adresinizde yayınlayarak kullanın.');
-    try { await d.save({ filename: name, data: bytes }); }
-    catch (e) { if (e && e.code === 'declined') return; throw new Error('Dosya kaydedilemedi' + (e && e.code ? ' (' + e.code + ')' : '') + '.'); }
+    try { d = window.claude && window.claude.use && (await window.claude.use('downloads')); } catch (e) { d = null; }
+    if (d) {
+      try { await d.save({ filename: name, data: bytes }); return; }
+      catch (e) { if (e && e.code === 'declined') return; /* olmadı: tarayıcı indirmesine düş */ }
+    }
+    OGR.export.browserSave(bytes, name, mime);
   };
   OGR.app.boot();
 })();
