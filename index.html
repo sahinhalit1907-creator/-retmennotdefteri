@@ -4183,11 +4183,19 @@ OGR.noSW = true;
           { label: 'Davranış notu ort.', value: cs.totals.gAvg == null ? '—' : String(cs.totals.gAvg) },
         ],
       });
+      // Puanlı liste okul numarasına göre (küçükten büyüğe) sıralanır; numarasız öğrenciler sona, kendi aralarında ada göre.
+      const byNo = cs.rows.slice().sort((a, b) => {
+        const na = String(a.student.no == null ? '' : a.student.no).trim();
+        const nb = String(b.student.no == null ? '' : b.student.no).trim();
+        if (!na !== !nb) return na ? -1 : 1;
+        const c = na.localeCompare(nb, 'tr', { numeric: true });
+        return c || S.fullName(a.student).localeCompare(S.fullName(b.student), 'tr');
+      });
       blocks.push({
         t: 'table',
         sheet: 'Liste',
         cols: [{ label: 'No', w: 1 }, { label: 'Öğrenci', w: 4 }, { label: '+', align: 'right', w: 1 }, { label: '−', align: 'right', w: 1 }, { label: 'Toplam', align: 'right', w: 1.2 }, { label: 'Dav. notu ort.', align: 'right', w: 1.4 }],
-        rows: cs.rows.map((r) => [r.student.no || '', S.fullName(r.student), { v: r.plus, tone: 'plus' }, { v: r.minus, tone: 'minus' }, { v: r.net, tone: tone(r.net), signed: true, bold: true }, r.gAvg == null ? '—' : r.gAvg]),
+        rows: byNo.map((r) => [r.student.no || '', S.fullName(r.student), { v: r.plus, tone: 'plus' }, { v: r.minus, tone: 'minus' }, { v: r.net, tone: tone(r.net), signed: true, bold: true }, r.gAvg == null ? '—' : r.gAvg]),
         empty: 'Bu sınıfta öğrenci yok.',
       });
     }
