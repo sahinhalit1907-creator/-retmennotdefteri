@@ -4167,11 +4167,26 @@ OGR.noSW = true;
     const f = R.listFilter(periodKey || 'term');
     const cs = S.classStats(classId, f);
     const blocks = [];
+    // Liste okul numarasına göre (küçükten büyüğe) sıralanır. Numara 'No' alanında yoksa ad başındaki sayı kullanılır
+    // (ör. "1200 Ayşe Yılmaz"). Numarasız öğrenciler sona, kendi aralarında ada göre dizilir.
+    const numOf = (st) => {
+      const n = String(st.no == null ? '' : st.no).trim();
+      if (n) return n;
+      const m = S.fullName(st).trim().match(/^(\d+)\b/);
+      return m ? m[1] : '';
+    };
+    const byNo = cs.rows.slice().sort((a, b) => {
+      const na = numOf(a.student);
+      const nb = numOf(b.student);
+      if (!na !== !nb) return na ? -1 : 1;
+      const c = na.localeCompare(nb, 'tr', { numeric: true });
+      return c || S.fullName(a.student).localeCompare(S.fullName(b.student), 'tr');
+    });
     if (mode === 'blank') {
       const n = 14;
       const cols = [{ label: 'No', w: 0.9 }, { label: 'Adı Soyadı', w: 3.4 }];
       for (let i = 0; i < n; i++) cols.push({ label: '', w: 0.62, blank: true });
-      blocks.push({ t: 'table', sheet: 'Liste', cols, rows: cs.rows.map((r) => [r.student.no || '', S.fullName(r.student)].concat(new Array(n).fill(''))), rowHeight: 1.7, grid: true });
+      blocks.push({ t: 'table', sheet: 'Liste', cols, rows: byNo.map((r) => [r.student.no || '', S.fullName(r.student)].concat(new Array(n).fill(''))), rowHeight: 1.7, grid: true });
     } else {
       blocks.push({
         t: 'kpis',
@@ -4182,14 +4197,6 @@ OGR.noSW = true;
           { label: 'Sınıf ortalaması', value: sg(cs.totals.avgNet), tone: tone(cs.totals.avgNet) },
           { label: 'Davranış notu ort.', value: cs.totals.gAvg == null ? '—' : String(cs.totals.gAvg) },
         ],
-      });
-      // Puanlı liste okul numarasına göre (küçükten büyüğe) sıralanır; numarasız öğrenciler sona, kendi aralarında ada göre.
-      const byNo = cs.rows.slice().sort((a, b) => {
-        const na = String(a.student.no == null ? '' : a.student.no).trim();
-        const nb = String(b.student.no == null ? '' : b.student.no).trim();
-        if (!na !== !nb) return na ? -1 : 1;
-        const c = na.localeCompare(nb, 'tr', { numeric: true });
-        return c || S.fullName(a.student).localeCompare(S.fullName(b.student), 'tr');
       });
       blocks.push({
         t: 'table',
