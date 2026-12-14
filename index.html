@@ -2677,22 +2677,26 @@ OGR.noSW = true;
   store.classStats = function (classId, opts) {
     const students = store.studentsOf(classId);
     const agg = store.aggregate(Object.assign({}, opts, { studentIds: students.map((s) => s.id) }));
-    let plus = 0, minus = 0, gN = 0, gSum = 0;
+    let plus = 0, minus = 0;
+    const gt = { s1: [0, 0], s2: [0, 0], dav: [0, 0] };
+    const gav = (a) => (a[0] ? Math.round((a[1] / a[0]) * 10) / 10 : null);
     const o = opts || {};
     const gtid = !o.termId || o.termId === 'current' ? store.cfg.currentTermId : o.termId;
     const rows = students.map((s) => {
       const a = agg.get(s.id);
       plus += a.plus;
       minus += a.minus;
-      let n1 = 0, s1 = 0;
+      const ga = { s1: [0, 0], s2: [0, 0], dav: [0, 0] };
       store.gradesOf(s.id).forEach((g) => {
-        if ((gtid === 'all' || g.termId === gtid) && (o.from == null || g.ts >= o.from) && (o.to == null || g.ts < o.to)) { n1++; s1 += g.score; }
+        if ((gtid === 'all' || g.termId === gtid) && (o.from == null || g.ts >= o.from) && (o.to == null || g.ts < o.to)) {
+          const k = store.gradeKind(g);
+          ga[k][0]++; ga[k][1] += g.score; gt[k][0]++; gt[k][1] += g.score;
+        }
       });
-      gN += n1; gSum += s1;
-      return { student: s, plus: a.plus, minus: a.minus, net: a.net, last: a.last, gAvg: n1 ? Math.round((s1 / n1) * 10) / 10 : null, gCount: n1 };
+      return { student: s, plus: a.plus, minus: a.minus, net: a.net, last: a.last, gAvg: gav(ga.s1), gCount: ga.s1[0], g2Avg: gav(ga.s2), g2Count: ga.s2[0], gdAvg: gav(ga.dav), gdCount: ga.dav[0] };
     });
     const n = students.length;
-    return { rows, totals: { plus, minus, net: plus - minus, students: n, avgNet: n ? (plus - minus) / n : 0, avgPlus: n ? plus / n : 0, avgMinus: n ? minus / n : 0, gAvg: gN ? Math.round((gSum / gN) * 10) / 10 : null, gCount: gN } };
+    return { rows, totals: { plus, minus, net: plus - minus, students: n, avgNet: n ? (plus - minus) / n : 0, avgPlus: n ? plus / n : 0, avgMinus: n ? minus / n : 0, gAvg: gav(gt.s1), gCount: gt.s1[0], g2Avg: gav(gt.s2), g2Count: gt.s2[0], gdAvg: gav(gt.dav), gdCount: gt.dav[0] } };
   };
 
   /* ---------- Sınıflar ---------- */
@@ -3039,10 +3043,15 @@ OGR.noSW = true;
     if (!Number.isFinite(sc) || sc < 0 || sc > 100) throw err('BAD_SCORE', 'Puan 0 ile 100 arasında olmalı.');
     return Math.round(sc * 10) / 10;
   };
+  // Not türleri: 1. Sınav notu (eski "davranış notu" kayıtları), 2. Sınav notu, Davranış notu
+  store.GRADE_KINDS = [['s1', '1. Sınav notu'], ['s2', '2. Sınav notu'], ['dav', 'Davranış notu']];
+  store.gradeKind = (g) => (g && (g.kind === 's2' || g.kind === 'dav') ? g.kind : 's1');
+  store.gradeKindLabel = (k) => (store.GRADE_KINDS.find((x) => x[0] === k) || store.GRADE_KINDS[0])[1];
+  const kindArg = (k) => (k === 's2' || k === 'dav' ? k : 's1');
   store.addGrade = function (studentId, o) {
     if (!store.students.has(studentId)) throw err('NO_STUDENT', 'Öğrenci bulunamadı.');
     const ts = o && Number.isFinite(o.ts) ? o.ts : Date.now();
-    const g = { id: U.uid(), studentId, termId: termForTs(ts), score: scoreOf(o && o.score), reason: clean(o && o.reason, 200), ts };
+    const g = { id: U.uid(), studentId, termId: termForTs(ts), kind: kindArg(o && o.kind), score: scoreOf(o && o.score), reason: clean(o && o.reason, 200), ts };
     store._put('grades', g);
     store._changed('grades', { id: g.id, studentId, op: 'add' });
     return g;
@@ -3051,6 +3060,7 @@ OGR.noSW = true;
     const g = store.grades.get(id);
     if (!g) throw err('NO_GRADE', 'Not bulunamadı.');
     if (o.score != null) g.score = scoreOf(o.score);
+    if (o.kind != null) g.kind = kindArg(o.kind);
     if (o.reason != null) g.reason = clean(o.reason, 200);
     store._put('grades', g);
     store._changed('grades', { id, studentId: g.studentId, op: 'update' });
@@ -3071,7 +3081,8 @@ OGR.noSW = true;
   store.gradeStats = function (studentId, o) {
     o = o || {};
     const tid = !o.termId || o.termId === 'current' ? store.cfg.currentTermId : o.termId;
-    const list = store.gradesOf(studentId).filter((g) => (tid === 'all' || g.termId === tid) && (o.from == null || g.ts >= o.from) && (o.to == null || g.ts < o.to));
+    const kd = kindArg(o.kind);
+    const list = store.gradesOf(studentId).filter((g) => store.gradeKind(g) === kd && (tid === 'all' || g.termId === tid) && (o.from == null || g.ts >= o.from) && (o.to == null || g.ts < o.to));
     if (!list.length) return { count: 0, avg: null, min: null, max: null, last: null };
     const sum = list.reduce((a, g) => a + g.score, 0);
     return { count: list.length, avg: Math.round((sum / list.length) * 10) / 10, min: Math.min(...list.map((g) => g.score)), max: Math.max(...list.map((g) => g.score)), last: list[0] };
@@ -3306,7 +3317,7 @@ OGR.noSW = true;
       const sc = g && Number(g.score);
       if (!g || !isStr(g.id) || seenG.has(g.id) || !seen.s.has(g.studentId) || !Number.isFinite(sc) || sc < 0 || sc > 100) { dropped++; continue; }
       seenG.add(g.id);
-      grades.push({ id: g.id, studentId: g.studentId, termId: seen.t.has(g.termId) ? g.termId : fallbackTerm, score: Math.round(sc * 10) / 10, reason: clean(g.reason, 200), ts: num(g.ts, Date.now()) });
+      grades.push({ id: g.id, studentId: g.studentId, kind: g.kind === 's2' || g.kind === 'dav' ? g.kind : 's1', termId: seen.t.has(g.termId) ? g.termId : fallbackTerm, score: Math.round(sc * 10) / 10, reason: clean(g.reason, 200), ts: num(g.ts, Date.now()) });
     }
     const seenA = new Set();
     for (const a of arr(d.absences)) {
@@ -3837,7 +3848,9 @@ OGR.noSW = true;
       cs.rows.forEach((r) => {
         const g = S.gradeStats(r.student.id, { termId, from: range.from, to: range.to });
         const ab = S.absenceStats(r.student.id, { termId, fromDay, toDay });
-        rows.push({ student: r.student, cls, plus: r.plus, minus: r.minus, net: r.net, gAvg: g.avg, gCount: g.count, absent: ab.days, unexcused: ab.unexcused, excused: ab.excused, late: ab.late });
+        const g2 = S.gradeStats(r.student.id, { termId, from: range.from, to: range.to, kind: 's2' });
+        const gd = S.gradeStats(r.student.id, { termId, from: range.from, to: range.to, kind: 'dav' });
+        rows.push({ student: r.student, cls, plus: r.plus, minus: r.minus, net: r.net, gAvg: g.avg, gCount: g.count, g2Avg: g2.avg, gdAvg: gd.avg, absent: ab.days, unexcused: ab.unexcused, excused: ab.excused, late: ab.late });
       });
       classRows.push({ cls, students: cs.totals.students, plus: cs.totals.plus, minus: cs.totals.minus, net: cs.totals.net, avgNet: cs.totals.avgNet });
     }
@@ -3849,9 +3862,9 @@ OGR.noSW = true;
       });
     });
     gradeRows.sort((a, b) => b.g.ts - a.g.ts);
-    const avgOf = (list) => (list.length ? Math.round((list.reduce((a, x) => a + x.g.score, 0) / list.length) * 10) / 10 : null);
-    classRows.forEach((c) => { const l = gradeRows.filter((x) => x.r.cls === c.cls); c.gAvg = avgOf(l); c.gCount = l.length; });
-    const gAvgAll = avgOf(gradeRows);
+    const avgK = (list, k) => { const l = list.filter((x) => S.gradeKind(x.g) === k); return l.length ? Math.round((l.reduce((a, x) => a + x.g.score, 0) / l.length) * 10) / 10 : null; };
+    classRows.forEach((c) => { const l = gradeRows.filter((x) => x.r.cls === c.cls); c.gAvg = avgK(l, 's1'); c.g2Avg = avgK(l, 's2'); c.gdAvg = avgK(l, 'dav'); c.gCount = l.length; });
+    const gAvgAll = avgK(gradeRows, 's1'), g2AvgAll = avgK(gradeRows, 's2'), gdAvgAll = avgK(gradeRows, 'dav');
     const ranking = rows.slice().sort((a, b) => b.net - a.net || b.plus - a.plus || U.cmp(S.fullName(a.student), S.fullName(b.student)));
     ranking.forEach((r) => {
       r.rank = 1 + ranking.filter((x) => x.net > r.net).length;
@@ -3888,6 +3901,8 @@ OGR.noSW = true;
       classRows: classRows.sort((a, b) => b.avgNet - a.avgNet),
       gradeRows,
       gAvg: gAvgAll,
+      g2Avg: g2AvgAll,
+      gdAvg: gdAvgAll,
       gCount: gradeRows.length,
       events,
       trend,
@@ -3939,6 +3954,8 @@ OGR.noSW = true;
       termId,
       totals,
       grades: S.gradeStats(sid, { termId }),
+      grades2: S.gradeStats(sid, { termId, kind: 's2' }),
+      gradesD: S.gradeStats(sid, { termId, kind: 'dav' }),
       absences: S.absenceStats(sid, { termId }),
       today: mk(R.periodRange('day', now)),
       week: mk(R.periodRange('week', now)),
@@ -3991,7 +4008,9 @@ OGR.noSW = true;
         { label: 'Net puan', value: sg(t.net), tone: tone(t.net) },
         { label: 'Öğrenci', value: String(t.students) },
         { label: 'Ortalama net', value: sg(t.avgNet), tone: tone(t.avgNet) },
-        { label: 'Davranış notu ort.', value: rep.gAvg == null ? '—' : String(rep.gAvg) },
+        { label: '1. Sınav notu ort.', value: rep.gAvg == null ? '—' : String(rep.gAvg) },
+        { label: '2. Sınav notu ort.', value: rep.g2Avg == null ? '—' : String(rep.g2Avg) },
+        { label: 'Davranış notu ort.', value: rep.gdAvg == null ? '—' : String(rep.gdAvg) },
       ],
     });
     const unitTitle = { hour: 'Saate göre dağılım', day: 'Güne göre dağılım', week: 'Haftaya göre dağılım', month: 'Aya göre dağılım' }[rep.trend.unit];
@@ -4002,12 +4021,12 @@ OGR.noSW = true;
       const row = [r.rank, r.student.no || '', S.fullName(r.student)];
       if (rep.multi) row.push(S.className(r.cls));
       row.push({ v: r.plus, tone: 'plus' }, { v: r.minus, tone: 'minus' }, { v: r.net, tone: tone(r.net), bold: true, signed: true });
-      row.push(r.gAvg == null ? '—' : r.gAvg, r.absent || 0, r.late || 0);
+      row.push(r.gAvg == null ? '—' : r.gAvg, r.g2Avg == null ? '—' : r.g2Avg, r.gdAvg == null ? '—' : r.gdAvg, r.absent || 0, r.late || 0);
       return row;
     });
     const rankCols = [{ label: 'Sıra', align: 'center', w: 0.7 }, { label: 'No', align: 'left', w: 0.9 }, { label: 'Öğrenci', align: 'left', w: 3 }];
     if (rep.multi) rankCols.push({ label: 'Sınıf', align: 'left', w: 1 });
-    rankCols.push({ label: '+', align: 'right', w: 0.8 }, { label: '−', align: 'right', w: 0.8 }, { label: 'Toplam', align: 'right', w: 1 }, { label: 'Dav. notu', align: 'right', w: 1 }, { label: 'Devamsız', align: 'right', w: 1 }, { label: 'Geç', align: 'right', w: 0.7 });
+    rankCols.push({ label: '+', align: 'right', w: 0.8 }, { label: '−', align: 'right', w: 0.8 }, { label: 'Toplam', align: 'right', w: 1 }, { label: '1. Sınav', align: 'right', w: 1 }, { label: '2. Sınav', align: 'right', w: 1 }, { label: 'Davranış', align: 'right', w: 1 }, { label: 'Devamsız', align: 'right', w: 1 }, { label: 'Geç', align: 'right', w: 0.7 });
     blocks.push({ t: 'heading', text: 'Başarı sıralaması' });
     if (rep.ranking.length) {
       blocks.push({
@@ -4026,8 +4045,8 @@ OGR.noSW = true;
       blocks.push({
         t: 'table',
         sheet: 'Sınıflar',
-        cols: [{ label: 'Sınıf', w: 2 }, { label: 'Öğrenci', align: 'right', w: 1 }, { label: '+', align: 'right', w: 1 }, { label: '−', align: 'right', w: 1 }, { label: 'Net', align: 'right', w: 1 }, { label: 'Öğrenci başına net', align: 'right', w: 1.6 }, { label: 'Davranış ort.', align: 'right', w: 1.3 }],
-        rows: rep.classRows.map((c) => [S.classFull(c.cls), c.students, { v: c.plus, tone: 'plus' }, { v: c.minus, tone: 'minus' }, { v: c.net, tone: tone(c.net), signed: true }, { v: Math.round(c.avgNet * 10) / 10, tone: tone(c.avgNet), signed: true, dec: true }, c.gAvg == null ? '—' : c.gAvg]),
+        cols: [{ label: 'Sınıf', w: 2 }, { label: 'Öğrenci', align: 'right', w: 1 }, { label: '+', align: 'right', w: 1 }, { label: '−', align: 'right', w: 1 }, { label: 'Net', align: 'right', w: 1 }, { label: 'Öğrenci başına net', align: 'right', w: 1.6 }, { label: '1. Sınav ort.', align: 'right', w: 1.3 }, { label: '2. Sınav ort.', align: 'right', w: 1.3 }, { label: 'Davranış ort.', align: 'right', w: 1.3 }],
+        rows: rep.classRows.map((c) => [S.classFull(c.cls), c.students, { v: c.plus, tone: 'plus' }, { v: c.minus, tone: 'minus' }, { v: c.net, tone: tone(c.net), signed: true }, { v: Math.round(c.avgNet * 10) / 10, tone: tone(c.avgNet), signed: true, dec: true }, c.gAvg == null ? '—' : c.gAvg, c.g2Avg == null ? '—' : c.g2Avg, c.gdAvg == null ? '—' : c.gdAvg]),
       });
     }
 
@@ -4039,11 +4058,11 @@ OGR.noSW = true;
 
     blocks.push({
       t: 'table',
-      sheet: 'Davranış notları',
-      title: 'Davranış (sözlü) notları' + (rep.gAvg == null ? '' : ` · ortalama ${rep.gAvg} · ${rep.gCount} not`),
-      cols: [{ label: 'Tarih', w: 1.5 }, { label: 'Sınıf', w: 0.9 }, { label: 'No', w: 0.8 }, { label: 'Öğrenci', w: 2.4 }, { label: 'Puan', align: 'right', w: 0.8 }, { label: 'Sebep', w: 3 }],
-      rows: rep.gradeRows.map((x) => [new Date(x.g.ts), S.className(x.r.cls), x.r.student.no || '', S.fullName(x.r.student), x.g.score, x.g.reason || '—']),
-      empty: 'Bu aralıkta davranış notu yok.',
+      sheet: 'Sınav ve davranış notları',
+      title: 'Sınav ve davranış notları' + (rep.gradeRows.length ? ` · ${rep.gradeRows.length} not` : ''),
+      cols: [{ label: 'Tarih', w: 1.5 }, { label: 'Sınıf', w: 0.9 }, { label: 'No', w: 0.8 }, { label: 'Öğrenci', w: 2.4 }, { label: 'Tür', w: 1.3 }, { label: 'Puan', align: 'right', w: 0.8 }, { label: 'Sebep', w: 3 }],
+      rows: rep.gradeRows.map((x) => [new Date(x.g.ts), S.className(x.r.cls), x.r.student.no || '', S.fullName(x.r.student), S.gradeKindLabel(S.gradeKind(x.g)), x.g.score, x.g.reason || '—']),
+      empty: 'Bu aralıkta not yok.',
     });
     const hcols = [{ label: 'Tarih / saat', w: 1.6 }, { label: 'Sınıf', w: 0.9 }, { label: 'No', w: 0.8 }, { label: 'Öğrenci', w: 2.4 }, { label: 'Tür', w: 1 }, { label: 'Neden', w: 2.6 }];
     blocks.push({
@@ -4082,7 +4101,9 @@ OGR.noSW = true;
         { label: 'Toplam eksi', value: String(sum.totals.minus), tone: 'minus' },
         { label: 'Net puan', value: sg(sum.totals.net), tone: tone(sum.totals.net) },
         { label: 'Sınıf sırası', value: `${sum.rank.rank} / ${sum.rank.of}` },
-        { label: 'Davranış ort.', value: sum.grades.count ? String(sum.grades.avg) : '—' },
+        { label: '1. Sınav ort.', value: sum.grades.count ? String(sum.grades.avg) : '—' },
+        { label: '2. Sınav ort.', value: sum.grades2.count ? String(sum.grades2.avg) : '—' },
+        { label: 'Davranış ort.', value: sum.gradesD.count ? String(sum.gradesD.avg) : '—' },
         { label: 'Devamsızlık (gün)', value: String(sum.absences.days) },
       ],
     });
@@ -4120,11 +4141,11 @@ OGR.noSW = true;
     const grs = S.gradesOf(s.id).filter((g) => tid === 'all' || g.termId === (tid === 'current' ? S.cfg.currentTermId : tid));
     blocks.push({
       t: 'table',
-      sheet: 'Davranış notları',
-      title: 'Davranış (sözlü) notları' + (sum.grades.count ? ` · ortalama ${sum.grades.avg}` : ''),
-      cols: [{ label: 'Tarih', w: 1.4 }, { label: 'Puan', align: 'right', w: 0.8 }, { label: 'Sebep', w: 4 }],
-      rows: grs.map((g) => [new Date(g.ts), g.score, g.reason || '—']),
-      empty: 'Davranış notu yok.',
+      sheet: 'Sınav ve davranış notları',
+      title: 'Sınav ve davranış notları',
+      cols: [{ label: 'Tarih', w: 1.4 }, { label: 'Tür', w: 1.3 }, { label: 'Puan', align: 'right', w: 0.8 }, { label: 'Sebep', w: 3.5 }],
+      rows: grs.map((g) => [new Date(g.ts), S.gradeKindLabel(S.gradeKind(g)), g.score, g.reason || '—']),
+      empty: 'Not yok.',
     });
     const absTr = { unexcused: 'Özürsüz', excused: 'Özürlü', late: 'Geç' };
     const abs = S.absencesOf(s.id).filter((a) => tid === 'all' || a.termId === (tid === 'current' ? S.cfg.currentTermId : tid));
@@ -4195,14 +4216,16 @@ OGR.noSW = true;
           { label: 'Toplam artı', value: String(cs.totals.plus), tone: 'plus' },
           { label: 'Toplam eksi', value: String(cs.totals.minus), tone: 'minus' },
           { label: 'Sınıf ortalaması', value: sg(cs.totals.avgNet), tone: tone(cs.totals.avgNet) },
-          { label: 'Davranış notu ort.', value: cs.totals.gAvg == null ? '—' : String(cs.totals.gAvg) },
+          { label: '1. Sınav ort.', value: cs.totals.gAvg == null ? '—' : String(cs.totals.gAvg) },
+          { label: '2. Sınav ort.', value: cs.totals.g2Avg == null ? '—' : String(cs.totals.g2Avg) },
+          { label: 'Davranış ort.', value: cs.totals.gdAvg == null ? '—' : String(cs.totals.gdAvg) },
         ],
       });
       blocks.push({
         t: 'table',
         sheet: 'Liste',
-        cols: [{ label: 'No', w: 1 }, { label: 'Öğrenci', w: 4 }, { label: '+', align: 'right', w: 1 }, { label: '−', align: 'right', w: 1 }, { label: 'Toplam', align: 'right', w: 1.2 }, { label: 'Dav. notu ort.', align: 'right', w: 1.4 }],
-        rows: byNo.map((r) => [r.student.no || '', S.fullName(r.student), { v: r.plus, tone: 'plus' }, { v: r.minus, tone: 'minus' }, { v: r.net, tone: tone(r.net), signed: true, bold: true }, r.gAvg == null ? '—' : r.gAvg]),
+        cols: [{ label: 'No', w: 1 }, { label: 'Öğrenci', w: 4 }, { label: '+', align: 'right', w: 1 }, { label: '−', align: 'right', w: 1 }, { label: 'Toplam', align: 'right', w: 1.2 }, { label: '1. Sınav', align: 'right', w: 1.2 }, { label: '2. Sınav', align: 'right', w: 1.2 }, { label: 'Davranış', align: 'right', w: 1.2 }],
+        rows: byNo.map((r) => [r.student.no || '', S.fullName(r.student), { v: r.plus, tone: 'plus' }, { v: r.minus, tone: 'minus' }, { v: r.net, tone: tone(r.net), signed: true, bold: true }, r.gAvg == null ? '—' : r.gAvg, r.g2Avg == null ? '—' : r.g2Avg, r.gdAvg == null ? '—' : r.gdAvg]),
         empty: 'Bu sınıfta öğrenci yok.',
       });
     }
@@ -6522,7 +6545,9 @@ OGR.noSW = true;
         <div class="kpi plus"><div class="kpi-l">Toplam artı</div><div class="kpi-v">${t.plus}</div><div class="kpi-s">ort. ${U.fmtNum(t.avgPlus)}</div></div>
         <div class="kpi minus"><div class="kpi-l">Toplam eksi</div><div class="kpi-v">${t.minus}</div><div class="kpi-s">ort. ${U.fmtNum(t.avgMinus)}</div></div>
         <div class="kpi"><div class="kpi-l">Sınıf toplamı</div><div class="kpi-v ${ui.tone(t.net)}">${ui.signed(t.net, 0)}</div><div class="kpi-s">${t.students} öğrenci</div></div>
-        <div class="kpi"><div class="kpi-l">Davranış notu ort.</div><div class="kpi-v ${t.gAvg == null ? '' : V.gradeTone(t.gAvg)}">${t.gAvg == null ? '—' : t.gAvg}</div><div class="kpi-s">${t.gCount || 0} not</div></div>`;
+        <div class="kpi"><div class="kpi-l">1. Sınav notu ort.</div><div class="kpi-v ${t.gAvg == null ? '' : V.gradeTone(t.gAvg)}">${t.gAvg == null ? '—' : t.gAvg}</div><div class="kpi-s">${t.gCount || 0} not</div></div>
+        <div class="kpi"><div class="kpi-l">2. Sınav notu ort.</div><div class="kpi-v ${t.g2Avg == null ? '' : V.gradeTone(t.g2Avg)}">${t.g2Avg == null ? '—' : t.g2Avg}</div><div class="kpi-s">${t.g2Count || 0} not</div></div>
+        <div class="kpi"><div class="kpi-l">Davranış notu ort.</div><div class="kpi-v ${t.gdAvg == null ? '' : V.gradeTone(t.gdAvg)}">${t.gdAvg == null ? '—' : t.gdAvg}</div><div class="kpi-s">${t.gdCount || 0} not</div></div>`;
     },
     rowsHtml(rows, score, cls, q) {
       const nq = U.norm(q);
@@ -6664,13 +6689,16 @@ OGR.noSW = true;
   const micRow = () => h`<p class="field-help" data-live hidden aria-live="polite"></p><div class="row" style="justify-content:flex-end;margin-top:6px"><button class="btn btn-sm" type="button" data-mic hidden aria-pressed="false">${icon('mic')} <span>Sesle yaz</span></button></div>`;
 
   /* ---------- Davranış notu ---------- */
-  V.gradeModal = function (studentId, g) {
+  V.gradeModal = function (studentId, g, kind) {
     const s = S.students.get(studentId);
     if (!s) return;
     const quick = [100, 90, 80, 70, 60, 50];
+    const kd = g ? S.gradeKind(g) : (kind === 's2' || kind === 'dav' ? kind : 's1');
+    const kl = S.gradeKindLabel(kd);
     ui.modal({
-      title: g ? 'Davranış notunu düzenle' : 'Davranış notu ver',
+      title: g ? kl + ' düzenle' : kl + ' ver',
       body: h`<p class="muted" style="margin-bottom:12px">${S.fullName(s)}</p>
+        <div class="field"><label for="gk">Not türü</label><select id="gk" class="select" name="kind">${S.GRADE_KINDS.map(([v, l]) => h`<option value="${v}" ${v === kd ? 'selected' : ''}>${l}</option>`)}</select></div>
         <div class="field"><label for="gs">Puan (0–100)</label><input id="gs" class="input" name="score" type="number" inputmode="decimal" min="0" max="100" step="0.1" value="${g ? g.score : ''}" placeholder="örn. 85" data-autofocus></div>
         <div class="row" style="flex-wrap:wrap;gap:6px;margin:-4px 0 12px">${quick.map((q) => h`<button type="button" class="chip" data-q="${q}">${q}</button>`)}</div>
         <div class="field"><label for="gr">Sebep</label><textarea id="gr" class="textarea" name="reason" maxlength="200" style="min-height:70px" placeholder="Örn. Derste çok iyi katılım gösterdi">${g ? g.reason || '' : ''}</textarea></div>
@@ -6681,10 +6709,10 @@ OGR.noSW = true;
         wireMic(m, m.$('#gr'));
         m.$('[data-ok]').onclick = () => {
           try {
-            const o = { score: m.$('#gs').value, reason: m.$('#gr').value };
+            const o = { score: m.$('#gs').value, reason: m.$('#gr').value, kind: m.$('#gk').value };
             if (g) S.updateGrade(g.id, o); else S.addGrade(studentId, o);
             m.close();
-            ui.toast(g ? 'Davranış notu güncellendi' : 'Davranış notu eklendi');
+            ui.toast(g ? 'Not güncellendi' : 'Not eklendi');
           } catch (x) { m.error(x.message); }
         };
       },
@@ -6826,12 +6854,14 @@ OGR.noSW = true;
           <div class="kpi minus"><div class="kpi-l">Toplam eksi</div><div class="kpi-v">${t.minus}</div></div>
           <div class="kpi"><div class="kpi-l">Net puan</div><div class="kpi-v ${ui.tone(t.net)}">${ui.signed(t.net, 0)}</div></div>
           <div class="kpi"><div class="kpi-l">Sınıf sırası</div><div class="kpi-v">${sum.rank.rank}<small class="faint" style="font-size:15px"> / ${sum.rank.of}</small></div></div>
-          <div class="kpi"><div class="kpi-l">Davranış ort.</div><div class="kpi-v ${sum.grades.count ? V.gradeTone(sum.grades.avg) : ''}">${sum.grades.count ? sum.grades.avg : '—'}</div></div>
+          <div class="kpi"><div class="kpi-l">1. Sınav ort.</div><div class="kpi-v ${sum.grades.count ? V.gradeTone(sum.grades.avg) : ''}">${sum.grades.count ? sum.grades.avg : '—'}</div></div>
+          <div class="kpi"><div class="kpi-l">2. Sınav ort.</div><div class="kpi-v ${sum.grades2.count ? V.gradeTone(sum.grades2.avg) : ''}">${sum.grades2.count ? sum.grades2.avg : '—'}</div></div>
+          <div class="kpi"><div class="kpi-l">Davranış ort.</div><div class="kpi-v ${sum.gradesD.count ? V.gradeTone(sum.gradesD.avg) : ''}">${sum.gradesD.count ? sum.gradesD.avg : '—'}</div></div>
           <div class="kpi"><div class="kpi-l">Devamsızlık (gün)</div><div class="kpi-v">${sum.absences.days}<small class="faint" style="font-size:15px"> · ${sum.absences.late} geç</small></div></div>
         </div>
         <div class="cols2" style="margin-bottom:14px">
-          <div class="card"><div class="card-h"><h2>Davranış notu</h2><button type="button" class="btn btn-primary btn-sm" data-act="addgrade">${icon('plus')} Not ver</button></div>
-            ${grs.length ? h`<p class="muted" style="margin-bottom:8px">Ortalama <b class="${V.gradeTone(sum.grades.avg)}">${sum.grades.avg}</b> · ${sum.grades.count} not · en düşük ${sum.grades.min} · en yüksek ${sum.grades.max}</p><ul class="hist">${grs.slice(0, 20).map((g) => h`<li class="two"><span class="badge gscore ${V.gradeTone(g.score)}">${g.score}</span><div style="min-width:0"><div class="what">${g.reason || 'Sebep yazılmadı'}</div><div class="when">${U.fmtDayLong(g.ts)} · ${U.fmtTime(g.ts)}</div></div><button type="button" class="icon-btn sm" data-act="editgrade" data-id="${g.id}" aria-label="Notu düzenle">${icon('edit')}</button><button type="button" class="icon-btn sm" data-act="delgrade" data-id="${g.id}" aria-label="Notu sil">${icon('trash')}</button></li>`)}</ul>` : h`<p class="muted">Henüz davranış notu yok. 0–100 arası puan ve sebep girebilirsiniz.</p>`}</div>
+          <div>${[['s1', sum.grades], ['s2', sum.grades2], ['dav', sum.gradesD]].map(([k, gs]) => { const kl = grs.filter((g) => S.gradeKind(g) === k); const lab = S.gradeKindLabel(k); return h`<div class="card" style="margin-bottom:14px"><div class="card-h"><h2>${lab}</h2><button type="button" class="btn btn-primary btn-sm" data-act="addgrade" data-kind="${k}">${icon('plus')} Not ver</button></div>
+            ${kl.length ? h`<p class="muted" style="margin-bottom:8px">Ortalama <b class="${V.gradeTone(gs.avg)}">${gs.avg}</b> · ${gs.count} not · en düşük ${gs.min} · en yüksek ${gs.max}</p><ul class="hist">${kl.slice(0, 20).map((g) => h`<li class="two"><span class="badge gscore ${V.gradeTone(g.score)}">${g.score}</span><div style="min-width:0"><div class="what">${g.reason || 'Sebep yazılmadı'}</div><div class="when">${U.fmtDayLong(g.ts)} · ${U.fmtTime(g.ts)}</div></div><button type="button" class="icon-btn sm" data-act="editgrade" data-id="${g.id}" aria-label="Notu düzenle">${icon('edit')}</button><button type="button" class="icon-btn sm" data-act="delgrade" data-id="${g.id}" aria-label="Notu sil">${icon('trash')}</button></li>`)}</ul>` : h`<p class="muted">Henüz ${lab.toLocaleLowerCase('tr')} yok. 0–100 arası puan ve sebep girebilirsiniz.</p>`}</div>`; })}</div>
           <div class="card"><div class="card-h"><h2>Devamsızlık</h2><button type="button" class="btn btn-primary btn-sm" data-act="addabs">${icon('plus')} Ekle</button></div>
             <div class="abssum"><span><b>${sum.absences.unexcused}</b> özürsüz</span><span><b>${sum.absences.excused}</b> özürlü</span><span><b>${sum.absences.late}</b> geç</span></div>
             ${abs.length ? h`<ul class="hist">${abs.slice(0, 20).map((a) => h`<li class="two"><span class="badge abs-${a.type}">${a.type === 'late' ? 'G' : a.type === 'excused' ? 'Ö' : 'D'}</span><div style="min-width:0"><div class="what"><b>${V.ABS_LABEL[a.type]}</b>${a.note ? ' · ' + a.note : ''}</div><div class="when">${V.dayTr(a.day)}</div></div><button type="button" class="icon-btn sm" data-act="editabs" data-day="${a.day}" aria-label="Kaydı düzenle">${icon('edit')}</button><button type="button" class="icon-btn sm" data-act="delabs" data-day="${a.day}" aria-label="Kaydı sil">${icon('trash')}</button></li>`)}</ul>` : h`<p class="muted">Devamsızlık kaydı yok.</p>`}</div>
@@ -6895,9 +6925,9 @@ OGR.noSW = true;
         rplus: (b) => V.give(s.id, 'plus', b.dataset.r),
         rminus: (b) => V.give(s.id, 'minus', b.dataset.r),
         more: () => { st.shown += 40; V.refresh(); },
-        addgrade: () => V.gradeModal(s.id),
+        addgrade: (b) => V.gradeModal(s.id, null, b.dataset.kind),
         editgrade: (b) => { const g = S.grades.get(b.dataset.id); if (g) V.gradeModal(s.id, g); },
-        delgrade: (b) => { const g = S.deleteGrade(b.dataset.id); if (g) ui.toast('Davranış notu silindi', { action: { label: 'Geri al', fn: () => S.restoreGrade(g) }, ms: 7000 }); },
+        delgrade: (b) => { const g = S.deleteGrade(b.dataset.id); if (g) ui.toast('Not silindi', { action: { label: 'Geri al', fn: () => S.restoreGrade(g) }, ms: 7000 }); },
         addabs: () => V.absenceModal(s.id),
         editabs: (b) => V.absenceModal(s.id, b.dataset.day),
         delabs: (b) => { const r = S.setAbsence(s.id, b.dataset.day, null); if (r) ui.toast('Devamsızlık kaydı silindi', { action: { label: 'Geri al', fn: () => S.restoreAbsence(r) }, ms: 7000 }); },
@@ -6998,7 +7028,9 @@ OGR.noSW = true;
           <div class="kpi"><div class="kpi-l">Net puan</div><div class="kpi-v ${ui.tone(t.net)}">${ui.signed(t.net, 0)}</div></div>
           <div class="kpi"><div class="kpi-l">Ortalama net</div><div class="kpi-v ${ui.tone(t.avgNet)}">${ui.signed(t.avgNet)}</div><div class="kpi-s">öğrenci başına</div></div>
           <div class="kpi"><div class="kpi-l">Puan alan öğrenci</div><div class="kpi-v">${t.active}<small class="faint" style="font-size:15px"> / ${t.students}</small></div></div>
-          <div class="kpi"><div class="kpi-l">Davranış notu ort.</div><div class="kpi-v ${rep.gAvg == null ? '' : V.gradeTone(rep.gAvg)}">${rep.gAvg == null ? '—' : rep.gAvg}</div><div class="kpi-s">${rep.gCount} not</div></div>
+          <div class="kpi"><div class="kpi-l">1. Sınav notu ort.</div><div class="kpi-v ${rep.gAvg == null ? '' : V.gradeTone(rep.gAvg)}">${rep.gAvg == null ? '—' : rep.gAvg}</div><div class="kpi-s">1. sınav</div></div>
+          <div class="kpi"><div class="kpi-l">2. Sınav notu ort.</div><div class="kpi-v ${rep.g2Avg == null ? '' : V.gradeTone(rep.g2Avg)}">${rep.g2Avg == null ? '—' : rep.g2Avg}</div><div class="kpi-s">2. sınav</div></div>
+          <div class="kpi"><div class="kpi-l">Davranış notu ort.</div><div class="kpi-v ${rep.gdAvg == null ? '' : V.gradeTone(rep.gdAvg)}">${rep.gdAvg == null ? '—' : rep.gdAvg}</div><div class="kpi-s">davranış</div></div>
         </div>
         <div class="card" style="margin-bottom:14px">${raw(C.card(trendTitle, { type: 'columns', unit: rep.trend.unit, buckets: rep.trend.buckets }))}</div>
         <div class="card" style="margin-bottom:14px"><div class="card-h"><h2>Başarı sıralaması</h2><span class="pill">${rep.ranking.length} öğrenci</span></div>
